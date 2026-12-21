@@ -1,0 +1,6 @@
+{
+  "name": "ChitSpin — Chit Fund Lucky Draw Wheel",
+  "description": "Interactive effort-powered spinning wheel for chit fund member draws with paid-only Excel filtering and admin controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
