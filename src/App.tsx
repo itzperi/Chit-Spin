@@ -1,14 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  FlaskConical,
   LayoutGrid,
   Loader2,
   Monitor,
+  Play,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { CustomerPreviewModal } from './components/CustomerPreviewModal';
-import { DrawSpinnerStage, type SpinResultStats } from './components/DrawSpinnerStage';
+import {
+  DrawSpinnerStage,
+  type DrawSpinnerActions,
+  type DrawSpinnerActivityState,
+  type SpinResultStats,
+} from './components/DrawSpinnerStage';
 import { ExcelUploadModal } from './components/ExcelUploadModal';
 import { PaidNumbersDisplayModal } from './components/PaidNumbersDisplayModal';
 import { PanasunaLogo } from './components/PanasunaLogo';
@@ -159,6 +166,12 @@ export default function App() {
   const tabIdRef = useRef<string>(`tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const syncChannelRef = useRef<BroadcastChannel | null>(null);
   const suppressBroadcastRef = useRef<boolean>(false);
+  const spinnerActionsRef = useRef<DrawSpinnerActions | null>(null);
+  const [stageActivity, setStageActivity] = useState<DrawSpinnerActivityState>({
+    isSpinning: false,
+    isHoldShuffling: false,
+    isTrialSpin: false,
+  });
 
   const currentLot = useMemo<MonthlyLotData>(() => {
     return lotsByMonth[activeMonthKey] || createEmptyLot(activeMonthKey);
@@ -615,7 +628,7 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-[#F6F7F9] text-slate-900">
       {/* Compact Top Bar (48px) */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
+        <div className="max-w-[1580px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
           <a
             href="#draw-stage"
             className="font-display text-sm sm:text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 truncate max-w-[230px] sm:max-w-none"
@@ -682,7 +695,7 @@ export default function App() {
       {/* Non-Blocking Background Allotment Progress Banner */}
       {allotmentProgress && (
         <div className="bg-emerald-900 text-white border-b border-emerald-800 shrink-0">
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="max-w-[1580px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2 font-medium tabular-nums">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />
               <span>
@@ -705,7 +718,8 @@ export default function App() {
       )}
 
       {/* Main Workspace: Company Details + 3 Round Boxes + Bigger Full-View Spinning Wheel */}
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
+      <main className="flex-1 max-w-[1580px] w-full mx-auto px-4 sm:px-6 py-4 flex flex-col xl:flex-row items-start gap-4">
+        <div className="flex-1 min-w-0 w-full space-y-4">
         {/* Company Details & 3 Round Boxes */}
         <section
           id="round-boxes"
@@ -798,37 +812,85 @@ export default function App() {
 
         {/* Spinning Wheel Stage (Fills remaining height cleanly so zero scroll is needed) */}
         <section id="draw-stage" className="flex-1 min-h-0">
-          <DrawSpinnerStage
-            key={activeRound === 'consolation_present' ? 'present-big-wheel' : 'bubble-wheel'}
-            roundType={activeRound}
-            roundTitle={ROUND_META[activeRound].title}
-            eligiblePool={activeRoundPool}
-            presentWheelLimit={presentWheelLimit}
-            roundTarget={activeRoundTarget}
-            roundWinnersCount={activeRoundWinnersCount}
-            isRoundComplete={isActiveRoundComplete}
-            lastWinner={currentLot.winners[0] || null}
-            recentRoundWinners={recentRoundWinners}
-            onDeleteLastDraw={handleDeleteLastDraw}
-            nextRoundLabel={
-              activeRound === 'prize'
-                ? 'Consolation — Non-Comers'
-                : activeRound === 'consolation_non_comers'
-                ? 'Consolation — Present Members'
-                : undefined
-            }
-            onNextRound={() => {
-              if (activeRound === 'prize') setActiveRound('consolation_non_comers');
-              else if (activeRound === 'consolation_non_comers') setActiveRound('consolation_present');
-            }}
-            onSpinEnd={handleSpinEnd}
-          />
+          {!isPreviewScreenOpen && (
+            <DrawSpinnerStage
+              key={activeRound === 'consolation_present' ? 'present-big-wheel' : 'bubble-wheel'}
+              roundType={activeRound}
+              roundTitle={ROUND_META[activeRound].title}
+              eligiblePool={activeRoundPool}
+              presentWheelLimit={presentWheelLimit}
+              roundTarget={activeRoundTarget}
+              roundWinnersCount={activeRoundWinnersCount}
+              isRoundComplete={isActiveRoundComplete}
+              lastWinner={currentLot.winners[0] || null}
+              recentRoundWinners={recentRoundWinners}
+              onDeleteLastDraw={handleDeleteLastDraw}
+              nextRoundLabel={
+                activeRound === 'prize'
+                  ? 'Consolation — Non-Comers'
+                  : activeRound === 'consolation_non_comers'
+                  ? 'Consolation — Present Members'
+                  : undefined
+              }
+              onNextRound={() => {
+                if (activeRound === 'prize') setActiveRound('consolation_non_comers');
+                else if (activeRound === 'consolation_non_comers') setActiveRound('consolation_present');
+              }}
+              onSpinEnd={handleSpinEnd}
+              actionsRef={spinnerActionsRef}
+              onActivityChange={setStageActivity}
+            />
+          )}
         </section>
+        </div>
+
+        {/* Top-Right Corner Quick Controls: Trial Shuffle & Quick Shuffle */}
+        <aside
+          aria-label="Quick shuffle controls"
+          className="w-full xl:w-[196px] shrink-0 xl:sticky xl:top-[72px] grid grid-cols-2 xl:grid-cols-1 gap-2.5"
+        >
+          <button
+            type="button"
+            disabled={
+              stageActivity.isSpinning ||
+              stageActivity.isHoldShuffling ||
+              activeRoundPool.length === 0
+            }
+            onClick={() => spinnerActionsRef.current?.trialShuffle()}
+            className="min-h-[60px] px-4 py-3 rounded-2xl border border-sky-300 bg-sky-50 hover:bg-sky-100 active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed text-sky-900 font-display font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-xs transition-all whitespace-nowrap cursor-pointer"
+          >
+            <FlaskConical className="w-4 h-4 text-sky-700 shrink-0" />
+            <span>
+              {stageActivity.isTrialSpin && stageActivity.isSpinning
+                ? 'Running Trial...'
+                : 'Trial Shuffle'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={
+              isActiveRoundComplete ||
+              activeRoundPool.length === 0 ||
+              stageActivity.isSpinning ||
+              stageActivity.isHoldShuffling
+            }
+            onClick={() => spinnerActionsRef.current?.quickShuffle()}
+            className="min-h-[64px] px-4 py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.98] disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-display font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md transition-all whitespace-nowrap cursor-pointer"
+          >
+            <Play className="w-4 h-4 fill-current shrink-0" />
+            <span>
+              {stageActivity.isSpinning && !stageActivity.isTrialSpin
+                ? 'Shuffling...'
+                : 'Quick Shuffle'}
+            </span>
+          </button>
+        </aside>
       </main>
 
       {/* Compact Footer with Clickable Finance Group Logo -> Admin Panel */}
       <footer className="bg-white border-t border-slate-200 shrink-0">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-4">
+        <div className="max-w-[1580px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => setIsAdminModalOpen(true)}
@@ -864,6 +926,28 @@ export default function App() {
         winners={currentLot.winners}
         roundTargets={currentLot.roundTargets}
         activeRound={activeRound}
+        roundTitle={ROUND_META[activeRound].title}
+        eligiblePool={activeRoundPool}
+        presentWheelLimit={presentWheelLimit}
+        roundTarget={activeRoundTarget}
+        roundWinnersCount={activeRoundWinnersCount}
+        isRoundComplete={isActiveRoundComplete}
+        lastWinner={currentLot.winners[0] || null}
+        recentRoundWinners={recentRoundWinners}
+        onDeleteLastDraw={handleDeleteLastDraw}
+        onSelectRound={setActiveRound}
+        nextRoundLabel={
+          activeRound === 'prize'
+            ? 'Consolation — Non-Comers'
+            : activeRound === 'consolation_non_comers'
+            ? 'Consolation — Present Members'
+            : undefined
+        }
+        onNextRound={() => {
+          if (activeRound === 'prize') setActiveRound('consolation_non_comers');
+          else if (activeRound === 'consolation_non_comers') setActiveRound('consolation_present');
+        }}
+        onSpinEnd={handleSpinEnd}
         counts={indexedPools.counts}
         eligibleCounts={{
           paidEligible: indexedPools.paidEligible.length,

@@ -1,7 +1,16 @@
-import React, { useState } from 'react';
-import { Monitor, Trophy, Users, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Disc,
+  Maximize2,
+  Minimize2,
+  Monitor,
+  Trophy,
+  Users,
+  X,
+} from 'lucide-react';
 import type { ChitMember, DrawRoundType, DrawWinner, RoundTargets } from '../types/chit';
 import { getRoundSummaryCounts } from '../utils/excelParser';
+import { DrawSpinnerStage, type SpinResultStats } from './DrawSpinnerStage';
 import { MemberBubbleGrid } from './MemberBubbleGrid';
 import { PanasunaLogo } from './PanasunaLogo';
 
@@ -13,6 +22,19 @@ interface CustomerPreviewModalProps {
   winners: DrawWinner[];
   roundTargets: RoundTargets;
   activeRound: DrawRoundType;
+  roundTitle: string;
+  eligiblePool: ChitMember[];
+  presentWheelLimit: number;
+  roundTarget: number;
+  roundWinnersCount: number;
+  isRoundComplete: boolean;
+  lastWinner: DrawWinner | null;
+  recentRoundWinners: DrawWinner[];
+  onDeleteLastDraw: () => void;
+  onSelectRound: (round: DrawRoundType) => void;
+  nextRoundLabel?: string;
+  onNextRound?: () => void;
+  onSpinEnd: (winner: ChitMember, stats: SpinResultStats) => void;
   counts: {
     all: number;
     paid: number;
@@ -35,10 +57,73 @@ export const CustomerPreviewModal: React.FC<CustomerPreviewModalProps> = ({
   winners,
   roundTargets,
   activeRound,
+  roundTitle,
+  eligiblePool,
+  presentWheelLimit,
+  roundTarget,
+  roundWinnersCount,
+  isRoundComplete,
+  lastWinner,
+  recentRoundWinners,
+  onDeleteLastDraw,
+  onSelectRound,
+  nextRoundLabel,
+  onNextRound,
+  onSpinEnd,
   counts,
   eligibleCounts,
 }) => {
-  const [tab, setTab] = useState<'overview' | 'bubbles'>('overview');
+  const [tab, setTab] = useState<'wheel' | 'overview' | 'bubbles'>('wheel');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  // Always land on the full-screen wheel when Preview Screen opens
+  useEffect(() => {
+    if (isOpen) {
+      setTab('wheel');
+      setFullscreenError(null);
+    }
+  }, [isOpen]);
+
+  // Track browser fullscreen state safely
+  useEffect(() => {
+    const handleFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, []);
+
+  const exitFullscreenIfActive = useCallback(async () => {
+    if (document.fullscreenElement) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const handleClose = useCallback(async () => {
+    await exitFullscreenIfActive();
+    onClose();
+  }, [exitFullscreenIfActive, onClose]);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    setFullscreenError(null);
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (containerRef.current?.requestFullscreen) {
+        await containerRef.current.requestFullscreen();
+      } else {
+        setFullscreenError('Full screen is not supported in this browser window.');
+      }
+    } catch {
+      setFullscreenError('Use your browser full-screen key (F11) if blocked here.');
+    }
+  }, []);
 
   if (!isOpen) return null;
 
@@ -48,6 +133,7 @@ export const CustomerPreviewModal: React.FC<CustomerPreviewModalProps> = ({
     {
       key: 'prize' as DrawRoundType,
       title: '1. Prize Winner',
+      shortTitle: '1. Prize',
       count: summaryCounts.prizeCount,
       target: roundTargets.prize,
       available: eligibleCounts.paidEligible,
@@ -56,6 +142,7 @@ export const CustomerPreviewModal: React.FC<CustomerPreviewModalProps> = ({
     {
       key: 'consolation_non_comers' as DrawRoundType,
       title: '2. Consolation — Non-Comers',
+      shortTitle: '2. Non-Comers',
       count: summaryCounts.nonComerCount,
       target: roundTargets.consolation_non_comers,
       available: eligibleCounts.nonComersEligible,
@@ -64,6 +151,7 @@ export const CustomerPreviewModal: React.FC<CustomerPreviewModalProps> = ({
     {
       key: 'consolation_present' as DrawRoundType,
       title: '3. Consolation — Present (Max 100)',
+      shortTitle: '3. Present',
       count: summaryCounts.presentCount,
       target: roundTargets.consolation_present,
       available: Math.max(0, (roundTargets.presentWheelLimit || 50) - summaryCounts.presentCount),
@@ -73,64 +161,180 @@ export const CustomerPreviewModal: React.FC<CustomerPreviewModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto"
+      ref={containerRef}
+      className="fixed inset-0 z-50 flex flex-col bg-[#F6F7F9] text-slate-900 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-labelledby="customer-preview-title"
     >
-      <div className="bg-[#F6F7F9] border border-slate-200 rounded-2xl max-w-6xl w-full max-h-[94vh] flex flex-col shadow-2xl overflow-hidden">
-        {/* Preview Header */}
-        <div className="bg-white px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <PanasunaLogo size="md" />
-            <div className="hidden sm:block h-7 w-px bg-slate-200" />
-            <div className="hidden sm:flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
-              <Monitor className="w-4 h-4" />
-              <span id="customer-preview-title">Customer Preview Screen</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setTab('overview')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
-                  tab === 'overview'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Trophy className="w-3.5 h-3.5 text-amber-600" />
-                Summary &amp; Winners ({winners.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('bubbles')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
-                  tab === 'bubbles'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5 text-emerald-700" />
-                Number Bubbles ({counts.paid} Paid)
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
-              aria-label="Close Preview Screen"
-            >
-              <X className="w-5 h-5" />
-            </button>
+      {/* Compact Full-Viewport Preview Header */}
+      <div
+        className={`bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0 ${
+          tab === 'wheel' ? 'px-3 sm:px-5 py-1.5' : 'px-4 sm:px-6 py-2.5'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <PanasunaLogo size="sm" />
+          <div className="hidden md:block h-6 w-px bg-slate-200" />
+          <div className="hidden md:flex items-center gap-1.5 text-xs font-semibold text-emerald-800 whitespace-nowrap">
+            <Monitor className="w-4 h-4" />
+            <span id="customer-preview-title">Preview Screen</span>
+            <span className="text-slate-300">·</span>
+            <span className="text-slate-600">{monthLabel}</span>
           </div>
         </div>
 
-        {/* Preview Body */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+        {/* Round switcher quick pills on Wheel tab */}
+        {tab === 'wheel' && (
+          <div className="hidden lg:flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
+            {rounds.map((r) => {
+              const selected = activeRound === r.key;
+              return (
+                <button
+                  key={r.key}
+                  type="button"
+                  onClick={() => onSelectRound(r.key)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
+                    selected
+                      ? r.key === 'consolation_present'
+                        ? 'bg-amber-500 text-white shadow-xs'
+                        : 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  {r.shortTitle} ({r.count}/{r.target})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setTab('wheel')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
+                tab === 'wheel'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Disc className="w-3.5 h-3.5 text-emerald-700" />
+              Wheel
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('overview')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
+                tab === 'overview'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Trophy className="w-3.5 h-3.5 text-amber-600" />
+              Winners ({winners.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('bubbles')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
+                tab === 'bubbles'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 text-emerald-700" />
+              Bubbles ({counts.paid})
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            aria-label={isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+          >
+            {isFullscreen ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Exit Full</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Full Screen</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleClose}
+            className="p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+            aria-label="Close Preview Screen"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+
+      {fullscreenError && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-1.5 text-xs text-amber-900 text-center shrink-0">
+          {fullscreenError}
+        </div>
+      )}
+
+      {/* Preview Body */}
+      {tab === 'wheel' ? (
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {/* Compact round switcher for smaller screens */}
+          <div className="lg:hidden flex items-center justify-center gap-1.5 px-3 py-1.5 bg-white border-b border-slate-100 shrink-0 overflow-x-auto">
+            {rounds.map((r) => {
+              const selected = activeRound === r.key;
+              return (
+                <button
+                  key={r.key}
+                  type="button"
+                  onClick={() => onSelectRound(r.key)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
+                    selected
+                      ? r.key === 'consolation_present'
+                        ? 'bg-amber-500 text-white shadow-xs'
+                        : 'bg-emerald-700 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {r.shortTitle} ({r.count}/{r.target})
+                </button>
+              );
+            })}
+          </div>
+
+          <DrawSpinnerStage
+            key={
+              activeRound === 'consolation_present'
+                ? 'preview-present-big-wheel'
+                : 'preview-bubble-wheel'
+            }
+            roundType={activeRound}
+            roundTitle={roundTitle}
+            eligiblePool={eligiblePool}
+            presentWheelLimit={presentWheelLimit}
+            roundTarget={roundTarget}
+            roundWinnersCount={roundWinnersCount}
+            isRoundComplete={isRoundComplete}
+            lastWinner={lastWinner}
+            recentRoundWinners={recentRoundWinners}
+            onDeleteLastDraw={onDeleteLastDraw}
+            nextRoundLabel={nextRoundLabel}
+            onNextRound={onNextRound}
+            onSpinEnd={onSpinEnd}
+            previewFullScreen
+          />
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 max-w-6xl w-full mx-auto">
           {/* Company & Lot Summary + 3 Round Boxes */}
           <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -150,13 +354,30 @@ export const CustomerPreviewModal: React.FC<CustomerPreviewModalProps> = ({
               </div>
 
               <div className="text-xs text-slate-600 tabular-nums">
-                <span>Prize winners: <strong className="text-slate-900">{summaryCounts.prizeCount}</strong></span>
-                <span aria-hidden="true" className="mx-2 text-slate-300">·</span>
-                <span>Non-comers: <strong className="text-slate-900">{summaryCounts.nonComerCount}</strong></span>
-                <span aria-hidden="true" className="mx-2 text-slate-300">·</span>
-                <span>Present: <strong className="text-slate-900">{summaryCounts.presentCount}</strong></span>
-                <span aria-hidden="true" className="mx-2 text-slate-300">·</span>
-                <span className="font-semibold text-emerald-800">Total: {summaryCounts.totalCount}</span>
+                <span>
+                  Prize winners:{' '}
+                  <strong className="text-slate-900">{summaryCounts.prizeCount}</strong>
+                </span>
+                <span aria-hidden="true" className="mx-2 text-slate-300">
+                  ·
+                </span>
+                <span>
+                  Non-comers:{' '}
+                  <strong className="text-slate-900">{summaryCounts.nonComerCount}</strong>
+                </span>
+                <span aria-hidden="true" className="mx-2 text-slate-300">
+                  ·
+                </span>
+                <span>
+                  Present:{' '}
+                  <strong className="text-slate-900">{summaryCounts.presentCount}</strong>
+                </span>
+                <span aria-hidden="true" className="mx-2 text-slate-300">
+                  ·
+                </span>
+                <span className="font-semibold text-emerald-800">
+                  Total: {summaryCounts.totalCount}
+                </span>
               </div>
             </div>
 
@@ -206,11 +427,11 @@ export const CustomerPreviewModal: React.FC<CustomerPreviewModalProps> = ({
                     No winners drawn yet for {monthLabel}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    Spin the wheel on the main screen to announce winners.
+                    Switch to the Wheel tab or spin on the main screen to announce winners.
                   </p>
                 </div>
               ) : (
-                <div className="overflow-x-auto max-h-[380px]">
+                <div className="overflow-x-auto max-h-[420px]">
                   <table className="w-full text-left text-xs sm:text-sm">
                     <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
                       <tr>
@@ -248,7 +469,7 @@ export const CustomerPreviewModal: React.FC<CustomerPreviewModalProps> = ({
             <MemberBubbleGrid allMembers={allMembers} counts={counts} />
           )}
         </div>
-      </div>
+      )}
     </div>
   );
 };

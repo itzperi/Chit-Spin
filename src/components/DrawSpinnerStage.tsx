@@ -10,6 +10,17 @@ export interface SpinResultStats {
   isTrial?: boolean;
 }
 
+export interface DrawSpinnerActions {
+  quickShuffle: () => void;
+  trialShuffle: () => void;
+}
+
+export interface DrawSpinnerActivityState {
+  isSpinning: boolean;
+  isHoldShuffling: boolean;
+  isTrialSpin: boolean;
+}
+
 interface DrawSpinnerStageProps {
   roundType: DrawRoundType;
   roundTitle: string;
@@ -24,6 +35,9 @@ interface DrawSpinnerStageProps {
   nextRoundLabel?: string;
   onNextRound?: () => void;
   onSpinEnd: (winner: ChitMember, stats: SpinResultStats) => void;
+  actionsRef?: React.MutableRefObject<DrawSpinnerActions | null>;
+  onActivityChange?: (state: DrawSpinnerActivityState) => void;
+  previewFullScreen?: boolean;
 }
 
 interface GroupedSoapBubble {
@@ -263,6 +277,9 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
   nextRoundLabel,
   onNextRound,
   onSpinEnd,
+  actionsRef,
+  onActivityChange,
+  previewFullScreen = false,
 }) => {
   const isPresentRound = roundType === 'consolation_present';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -482,7 +499,9 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = previewFullScreen
+      ? Math.max(2, window.devicePixelRatio || 1)
+      : window.devicePixelRatio || 1;
     const width = canvas.width / dpr;
     const height = canvas.height / dpr;
     const cx = width / 2;
@@ -704,7 +723,7 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
     }
 
     ctx.restore();
-  }, []);
+  }, [previewFullScreen]);
 
   // Draw Round 3 Stage: BIG Dedicated Present-Members Wheel showing 1..N numbers
   const drawPresentBigWheel = useCallback(() => {
@@ -713,7 +732,9 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = previewFullScreen
+      ? Math.max(2, window.devicePixelRatio || 1)
+      : window.devicePixelRatio || 1;
     const size = canvas.width / dpr;
     const cx = size / 2;
     const cy = size / 2;
@@ -840,7 +861,7 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
     ctx.restore();
 
     ctx.restore();
-  }, [presentWheelLimit]);
+  }, [presentWheelLimit, previewFullScreen]);
 
   const drawFrame = useCallback(
     (now: number) => {
@@ -854,14 +875,28 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    const w = isPresentRound ? 600 : 640;
-    const h = isPresentRound ? 600 : 620;
+    const dpr = previewFullScreen
+      ? Math.max(2, window.devicePixelRatio || 1)
+      : window.devicePixelRatio || 1;
+    const w = previewFullScreen
+      ? isPresentRound
+        ? 588
+        : 612
+      : isPresentRound
+      ? 600
+      : 640;
+    const h = previewFullScreen
+      ? isPresentRound
+        ? 588
+        : 612
+      : isPresentRound
+      ? 600
+      : 620;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     canvas.style.aspectRatio = `${w} / ${h}`;
     drawFrame(performance.now());
-  }, [drawFrame, isPresentRound, roundType, wheelMembers]);
+  }, [drawFrame, isPresentRound, previewFullScreen, roundType, wheelMembers]);
 
   const stepAnimation = useCallback(
     (now: number) => {
@@ -1145,17 +1180,33 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
     startDeceleratingToRandomWinner(power01, false);
   };
 
-  const handleQuickShuffle = () => {
+  const handleQuickShuffle = useCallback(() => {
     if (isSpinning || isHoldShuffling || isRoundComplete || wheelMembers.length === 0) return;
     const randPower = 0.62 + getUnbiasedCryptoIndex(32) / 100;
     startDeceleratingToRandomWinner(randPower, false);
-  };
+  }, [isSpinning, isHoldShuffling, isRoundComplete, wheelMembers.length, startDeceleratingToRandomWinner]);
 
-  const handleTrialShuffle = () => {
+  const handleTrialShuffle = useCallback(() => {
     if (isSpinning || isHoldShuffling || wheelMembers.length === 0) return;
     const randPower = 0.58 + getUnbiasedCryptoIndex(30) / 100;
     startDeceleratingToRandomWinner(randPower, true);
-  };
+  }, [isSpinning, isHoldShuffling, wheelMembers.length, startDeceleratingToRandomWinner]);
+
+  // Expose Quick Shuffle & Trial Shuffle triggers to the top-right corner dock
+  useEffect(() => {
+    if (!actionsRef) return;
+    actionsRef.current = {
+      quickShuffle: handleQuickShuffle,
+      trialShuffle: handleTrialShuffle,
+    };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, handleQuickShuffle, handleTrialShuffle]);
+
+  useEffect(() => {
+    onActivityChange?.({ isSpinning, isHoldShuffling, isTrialSpin });
+  }, [onActivityChange, isSpinning, isHoldShuffling, isTrialSpin]);
 
   useEffect(() => {
     return () => {
@@ -1171,6 +1222,149 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
   const bubbleCountDisplay = Math.min(40, activeCount);
   const perBubbleApprox = bubbleCountDisplay > 0 ? Math.ceil(activeCount / bubbleCountDisplay) : 0;
   const disabled = isSpinning || isRoundComplete || activeCount === 0;
+
+  if (previewFullScreen) {
+    return (
+      <div
+        className={`relative flex-1 min-h-0 w-full flex flex-col lg:flex-row items-center justify-center overflow-hidden ${
+          isPresentRound
+            ? 'bg-linear-to-br from-amber-50/70 via-white to-emerald-50/50'
+            : 'bg-linear-to-br from-slate-50/60 via-white to-emerald-50/30'
+        }`}
+      >
+        {/* Top-Left Floating Live Info Badge (keeps full screen height for the wheel) */}
+        <div className="pointer-events-none absolute top-2.5 left-3 z-10 flex flex-col items-start gap-1.5 max-w-[260px]">
+          <div className="bg-white/90 backdrop-blur-sm border border-slate-200/80 rounded-xl px-3 py-2 shadow-xs">
+            <h2 className="font-display text-xs sm:text-sm font-extrabold text-slate-900 leading-tight">
+              {roundTitle}
+            </h2>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs tabular-nums mt-0.5">
+              <span>
+                <span className="text-slate-500">Pool: </span>
+                <strong className="font-mono text-slate-900">{activeCount}</strong>
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>
+                <strong className="font-mono text-emerald-700">
+                  {roundWinnersCount}/{roundTarget}
+                </strong>
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className="font-mono font-bold text-amber-700">
+                {isSpinning || isHoldShuffling
+                  ? `${liveRpm} RPM`
+                  : isPresentRound
+                  ? 'Ready'
+                  : `Live: ${rollingChitNo}`}
+              </span>
+            </div>
+          </div>
+
+          {isTrialSpin && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-100/95 text-sky-900 border border-sky-300 text-[11px] font-bold shadow-xs">
+              <FlaskConical className="w-3 h-3" />
+              Trial Shuffle (Not Saved)
+            </span>
+          )}
+          {!isPresentRound && recentPaidNotice.length > 0 && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100/95 text-emerald-900 border border-emerald-300 text-[11px] font-bold tabular-nums shadow-xs">
+              Added: {recentPaidNotice.map((n) => `#${n}`).join(', ')}
+            </span>
+          )}
+        </div>
+
+        {/* Giant Edge-to-Edge Centered Wheel Canvas */}
+        <div className="flex-1 min-h-0 h-full w-full flex items-center justify-center overflow-hidden p-0">
+          <canvas
+            ref={canvasRef}
+            className="select-none block h-full w-auto max-h-full max-w-full"
+            aria-label={`${roundTitle} full-screen wheel preview`}
+          />
+        </div>
+
+        {/* Floating Bottom-Right Control Dock on Desktop / Compact Row on Mobile */}
+        <div className="shrink-0 w-full lg:w-auto flex flex-row lg:flex-col items-stretch justify-center gap-2 px-3 pb-2.5 pt-1 lg:p-0 lg:absolute lg:bottom-4 lg:right-4 z-10">
+          <button
+            type="button"
+            disabled={isSpinning || isHoldShuffling || activeCount === 0}
+            onClick={handleTrialShuffle}
+            className="min-h-[46px] px-4 py-2 rounded-xl border border-sky-300 bg-sky-50/95 hover:bg-sky-100 active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed text-sky-900 font-display font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-all whitespace-nowrap cursor-pointer"
+          >
+            <FlaskConical className="w-4 h-4 text-sky-700 shrink-0" />
+            <span>{isTrialSpin && isSpinning ? 'Running Trial...' : 'Trial Shuffle'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled || isHoldShuffling}
+            onClick={handleQuickShuffle}
+            className="min-h-[50px] px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.98] disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-display font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-md transition-all whitespace-nowrap cursor-pointer"
+          >
+            <Play className="w-4 h-4 fill-current shrink-0" />
+            <span>{isSpinning && !isTrialSpin ? 'Shuffling...' : 'Quick Shuffle'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled}
+            onPointerDown={(e) => {
+              if (disabled) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              handleHoldStart();
+            }}
+            onPointerUp={(e) => {
+              try {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              handleHoldRelease();
+            }}
+            onPointerCancel={handleHoldRelease}
+            className={`relative overflow-hidden min-h-[50px] px-5 py-2.5 rounded-xl font-display font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 select-none touch-none shadow-md transition-all whitespace-nowrap cursor-pointer ${
+              disabled
+                ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                : isHoldShuffling
+                ? 'bg-amber-700 text-white scale-[0.98] ring-4 ring-amber-400/35'
+                : 'bg-amber-600 hover:bg-amber-700 text-white active:scale-[0.98]'
+            }`}
+          >
+            {isHoldShuffling && (
+              <div
+                className="pointer-events-none absolute inset-y-0 left-0 bg-linear-to-r from-amber-500 via-orange-500 to-rose-500 opacity-75 transition-none"
+                style={{ width: `${Math.round(holdPower01 * 100)}%` }}
+              />
+            )}
+            <span className="relative z-10 inline-flex items-center gap-2">
+              {isHoldShuffling ? (
+                <Zap className="w-4 h-4 shrink-0 fill-current" />
+              ) : (
+                <Hand className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {isHoldShuffling
+                  ? `Release! ${Math.round(holdPower01 * 100)}%`
+                  : isSpinning && !isTrialSpin
+                  ? 'Picking Winner...'
+                  : 'Hold & Strike'}
+              </span>
+            </span>
+          </button>
+
+          {isRoundComplete && nextRoundLabel && onNextRound && (
+            <button
+              type="button"
+              onClick={onNextRound}
+              className="min-h-[46px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shadow-md transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Flame className="w-4 h-4 text-amber-400" />
+              Next Round →
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -1224,34 +1418,21 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
         </div>
       </div>
 
-      {/* Main Stage Row (Big Full-Circle Wheel + 360° Surrounding Bubbles, entire view visible) */}
-      <div className="flex flex-col lg:flex-row items-center justify-center gap-6 py-1">
-        <div className="flex-1 flex flex-col items-center justify-center w-full">
-          <div className="w-full flex items-center justify-center">
+      {/* Main Stage Row: Big Wheel on Left + Tall Game-Style Pulling Lever Right Beside It */}
+      <div className="flex flex-col lg:flex-row items-center lg:items-start justify-between gap-6 lg:gap-8 py-2">
+        <div className="flex-1 min-w-0 flex flex-col items-center lg:items-center justify-center w-full">
+          <div className="w-full flex items-center justify-center lg:justify-start">
             <canvas
               ref={canvasRef}
               className={`select-none rounded-2xl w-full h-auto ${
-                isPresentRound ? 'max-w-[580px]' : 'max-w-[640px]'
+                isPresentRound ? 'max-w-[640px]' : 'max-w-[700px]'
               }`}
               aria-label={`${roundTitle} spinning wheel stage`}
             />
           </div>
 
-          {/* Primary Big Buttons Row: Quick Shuffle + Hold & Strike side-by-side (consistent across all 3 tabs) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-3.5 w-full max-w-[640px] shrink-0">
-            <button
-              type="button"
-              disabled={disabled || isHoldShuffling}
-              onClick={handleQuickShuffle}
-              className="min-h-[76px] sm:min-h-[84px] py-4 px-6 rounded-2xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.98] disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-display font-extrabold text-lg sm:text-xl inline-flex items-center justify-center gap-3 shadow-md transition-all whitespace-nowrap cursor-pointer"
-            >
-              <Play className="w-6 h-6 shrink-0 fill-current" />
-              <span>
-                {isSpinning && !isTrialSpin
-                  ? 'Shuffling...'
-                  : 'Quick Shuffle'}
-              </span>
-            </button>
+          {/* Primary Big Button Row: Hold & Strike (Quick Shuffle & Trial Shuffle are in top-right corner) */}
+          <div className="grid grid-cols-1 gap-3.5 mt-3.5 w-full max-w-[700px] lg:self-start shrink-0">
 
             <button
               type="button"
@@ -1302,17 +1483,8 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
             </button>
           </div>
 
-          {/* Secondary Utility Row: Trial Shuffle + Delete Last Draw + Next Round */}
-          <div className="flex flex-wrap items-center justify-center gap-2.5 mt-2.5 w-full max-w-[640px] shrink-0">
-            <button
-              type="button"
-              disabled={isSpinning || isHoldShuffling || activeCount === 0}
-              onClick={handleTrialShuffle}
-              className="py-2.5 px-4 rounded-xl border border-sky-300 bg-sky-50 hover:bg-sky-100 disabled:opacity-45 disabled:cursor-not-allowed text-sky-900 font-display font-bold text-xs sm:text-sm inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <FlaskConical className="w-4 h-4 text-sky-700 shrink-0" />
-              {isTrialSpin && isSpinning ? 'Running Trial...' : 'Trial Shuffle'}
-            </button>
+          {/* Secondary Utility Row: Delete Last Draw + Next Round */}
+          <div className="flex flex-wrap items-center justify-center gap-2.5 mt-2.5 w-full max-w-[700px] lg:self-start shrink-0">
 
             <button
               type="button"
@@ -1342,15 +1514,15 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
           </div>
 
           {activeCount === 0 && !isRoundComplete && (
-            <div className="mt-1.5 text-xs font-medium text-rose-700 flex items-center gap-1.5 shrink-0">
+            <div className="mt-1.5 text-xs font-medium text-rose-700 flex items-center gap-1.5 shrink-0 lg:self-start">
               <Gauge className="w-3.5 h-3.5" />
               No eligible paid numbers left in this round. Open Admin Panel to update.
             </div>
           )}
         </div>
 
-        {/* Right: Compact Effort-Based Power Strike Bar */}
-        <div className="flex items-center justify-center w-full lg:w-auto shrink-0">
+        {/* Right: Tall Big Game-Style Pulling Lever (fills the area right beside the wheel) */}
+        <div className="flex items-start justify-center w-full lg:w-[340px] xl:w-[360px] shrink-0">
           <PowerStrikeBar
             disabled={disabled || isHoldShuffling}
             memberCount={activeCount}
